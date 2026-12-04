@@ -61,6 +61,20 @@ a{color:var(--accent)}
 .camwrap video{width:100%; height:100%; object-fit:cover; display:block}
 .camwrap i{position:absolute; inset:18%; border:3px solid rgba(255,255,255,.85); border-radius:14px; pointer-events:none}
 input.field{font:16px system-ui,sans-serif; width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink)}
+.seg{display:flex; gap:6px; background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:4px}
+.seg button{flex:1; font:600 15px system-ui,sans-serif; padding:10px; border:0; border-radius:9px; background:transparent; color:var(--muted); cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card); color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.lbl{font-size:13px; font-weight:600; color:var(--muted); margin-top:4px}
+.chips{display:flex; flex-wrap:wrap; gap:8px}
+.chip{font:600 15px system-ui,sans-serif; padding:10px 16px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent); color:var(--accent-ink); border-color:var(--accent)}
+.amount{font:700 28px/1.2 system-ui,sans-serif; text-align:right; padding:14px}
+.hint{font-size:14px; background:var(--accent-soft); color:var(--ink); border-radius:10px; padding:10px 12px}
+.hint.replace{background:var(--warn-soft); color:var(--warn)}
+.hist{display:flex; flex-direction:column; border:1px solid var(--line); border-radius:12px; overflow:hidden}
+.hist button{display:flex; justify-content:space-between; gap:12px; font:15px system-ui,sans-serif; text-align:left; padding:11px 14px; border:0; border-bottom:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer}
+.hist button:last-child{border-bottom:0}
+.hist b{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -12548,6 +12562,10 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
       viewDisplay(p.get('key'));
       return true;
     }
+    if (p && p.get('mode') === 'admin' && p.get('key')) {
+      viewAdmin(p.get('key'));
+      return true;
+    }
     if (p && p.get('a')) { viewActivate(p.get('a')); return true; }
     if (/^[0-9a-f]{24}$/i.test(text)) { viewActivate(text); return true; }
     return false;
@@ -12734,10 +12752,197 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     }
   }
 
-  function viewAdmin(key) {
+  function viewAdmin(key, tab) {
     reset();
-    var c = card();
-    c.appendChild(el('div', 'eyebrow', 'Администратор'));
+    var head = card();
+    head.appendChild(el('div', 'eyebrow', 'Администратор'));
+    var seg = el('div', 'seg');
+    var bRev = el('button', null, 'Выручка');
+    var bPt = el('button', null, 'Касса');
+    [bRev, bPt].forEach(function (b) { b.type = 'button'; seg.appendChild(b); });
+    head.appendChild(seg);
+    var body = el('div');
+    body.style.display = 'contents';
+    app.appendChild(body);
+    function show(which) {
+      bRev.setAttribute('aria-pressed', which === 'rev' ? 'true' : 'false');
+      bPt.setAttribute('aria-pressed', which === 'pt' ? 'true' : 'false');
+      store('qr_admin_tab', which);
+      body.textContent = '';
+      if (which === 'rev') adminRevenue(key, body); else adminPoint(key, body);
+    }
+    bRev.onclick = function () { show('rev'); };
+    bPt.onclick = function () { show('pt'); };
+    show(tab || store('qr_admin_tab') || 'rev');
+  }
+
+  function moneyFmt(n) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+  function dayLabel(k) {
+    var p = String(k).split('-');
+    return p[2] + '.' + p[1] + '.' + p[0];
+  }
+  function shiftDay(k, delta) {
+    var p = k.split('-');
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + delta));
+    return d.toISOString().slice(0, 10);
+  }
+
+  function adminRevenue(key, host) {
+    var c = el('div', 'card');
+    host.appendChild(c);
+    c.appendChild(el('h1', null, 'Выручка за день'));
+    var loading = el('p', 'muted', 'Загружаем…');
+    c.appendChild(loading);
+
+    api({ action: 'revinfo', key: key }).then(function (info) {
+      loading.remove();
+      if (info.ok) store('qr_admin', key);
+      if (!info.ok) {
+        c.appendChild(el('p', 'status bad', info.error === 'bad_key' ? 'Неверный ключ в ссылке.' : info.message));
+        return;
+      }
+      build(info);
+    }).catch(function () {
+      loading.textContent = NET_MESSAGE;
+      var retry = button('Повторить', 'ghost');
+      retry.onclick = function () { host.textContent = ''; adminRevenue(key, host); };
+      c.appendChild(retry);
+    });
+
+    function build(info) {
+      var today = info.today;
+      var entries = info.recent.slice();
+      var day = today;
+      var branch = info.branches.length ? info.branches[0] : '';
+      var lastBranch = store('qr_rev_branch');
+      if (lastBranch && info.branches.indexOf(lastBranch) >= 0) branch = lastBranch;
+
+      c.appendChild(el('div', 'lbl', 'Дата'));
+      var dateInp = el('input', 'field');
+      dateInp.type = 'date';
+      dateInp.value = day;
+      dateInp.max = shiftDay(today, 1);
+      var quick = el('div', 'chips');
+      var bToday = el('button', 'chip', 'Сегодня');
+      var bYest = el('button', 'chip', 'Вчера');
+      [bToday, bYest].forEach(function (b) { b.type = 'button'; quick.appendChild(b); });
+      c.appendChild(dateInp);
+      c.appendChild(quick);
+
+      var chipsBox = el('div', 'chips');
+      if (info.branches.length > 1) {
+        c.appendChild(el('div', 'lbl', 'Филиал'));
+        c.appendChild(chipsBox);
+      }
+      var chipBtns = info.branches.map(function (name) {
+        var b = el('button', 'chip', name);
+        b.type = 'button';
+        b.onclick = function () { branch = name; store('qr_rev_branch', name); refresh(true); };
+        chipsBox.appendChild(b);
+        return b;
+      });
+
+      c.appendChild(el('div', 'lbl', 'Выручка, тг'));
+      var amt = el('input', 'field amount');
+      amt.type = 'text';
+      amt.inputMode = 'numeric';
+      amt.placeholder = '0';
+      amt.setAttribute('autocomplete', 'off');
+      c.appendChild(amt);
+      var hint = el('p', 'hint');
+      hint.hidden = true;
+      c.appendChild(hint);
+      var send = button('Отправить');
+      var msg = el('p', 'status');
+      c.appendChild(send);
+      c.appendChild(msg);
+
+      var histTitle = el('div', 'lbl', 'Последние записи (нажмите, чтобы исправить)');
+      var hist = el('div', 'hist');
+      c.appendChild(histTitle);
+      c.appendChild(hist);
+
+      function digits() { return amt.value.replace(/\D/g, ''); }
+      function findEntry() {
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].day === day && entries[i].branch === branch) return entries[i];
+        }
+        return null;
+      }
+      function renderHist() {
+        hist.textContent = '';
+        histTitle.hidden = hist.hidden = entries.length === 0;
+        entries.slice(0, 12).forEach(function (e) {
+          var b = el('button');
+          b.type = 'button';
+          var left = el('span', null, dayLabel(e.day) + (info.branches.length > 1 ? ' · ' + e.branch : ''));
+          var right = el('b', null, moneyFmt(e.amount));
+          b.appendChild(left);
+          b.appendChild(right);
+          b.onclick = function () {
+            day = e.day; branch = e.branch; dateInp.value = day;
+            refresh(true);
+            window.scrollTo(0, 0);
+          };
+          hist.appendChild(b);
+        });
+      }
+      function refresh(fill) {
+        chipBtns.forEach(function (b, i) { b.setAttribute('aria-pressed', info.branches[i] === branch ? 'true' : 'false'); });
+        bToday.setAttribute('aria-pressed', day === today ? 'true' : 'false');
+        bYest.setAttribute('aria-pressed', day === shiftDay(today, -1) ? 'true' : 'false');
+        var ex = findEntry();
+        if (fill) {
+          amt.value = ex ? moneyFmt(ex.amount) : '';
+          setStatus(msg, '', '');
+        }
+        if (ex && digits() === String(ex.amount)) {
+          hint.hidden = false; hint.className = 'hint';
+          hint.textContent = 'За этот день уже записано ' + moneyFmt(ex.amount) + ' тг.';
+        } else if (ex) {
+          hint.hidden = false; hint.className = 'hint replace';
+          hint.textContent = 'За этот день уже записано ' + moneyFmt(ex.amount) + ' тг. Отправка заменит эту сумму.';
+        } else {
+          hint.hidden = true;
+        }
+        send.textContent = ex ? 'Заменить сумму' : 'Отправить';
+        renderHist();
+      }
+      dateInp.onchange = function () { if (dateInp.value) { day = dateInp.value; refresh(true); } };
+      bToday.onclick = function () { day = today; dateInp.value = day; refresh(true); };
+      bYest.onclick = function () { day = shiftDay(today, -1); dateInp.value = day; refresh(true); };
+      amt.oninput = function () {
+        var d = digits();
+        amt.value = d ? moneyFmt(+d) : '';
+        refresh(false);
+      };
+      send.onclick = function () {
+        var d = digits();
+        if (!info.branches.length) { setStatus(msg, 'bad', 'В листе «Филиалы» нет ни одного филиала.'); return; }
+        if (!d) { setStatus(msg, 'bad', 'Введите сумму выручки.'); amt.focus(); return; }
+        send.disabled = true;
+        setStatus(msg, '', 'Отправляем…');
+        api({ action: 'revenue', key: key, day: day, branch: branch, amount: +d }).then(function (r) {
+          send.disabled = false;
+          if (!r.ok) { setStatus(msg, 'bad', r.error === 'bad_key' ? 'Неверный ключ в ссылке.' : r.message); return; }
+          entries = r.recent;
+          setStatus(msg, 'ok', (r.updated ? 'Сумма заменена: ' : 'Записано: ') + dayLabel(r.entry.day) +
+            (info.branches.length > 1 ? ' · ' + r.entry.branch : '') + ' · ' + moneyFmt(r.entry.amount) + ' тг');
+          refresh(false);
+        }).catch(function () {
+          send.disabled = false;
+          setStatus(msg, 'bad', NET_MESSAGE);
+        });
+      };
+      refresh(true);
+    }
+  }
+
+  function adminPoint(key, host) {
+    var c = el('div', 'card');
+    host.appendChild(c);
     c.appendChild(el('h1', null, 'Место кассы'));
     c.appendChild(el('p', null, 'Встаньте там, где стоит касса, и нажмите кнопку. Это место станет точкой, от которой считается расстояние.'));
     var msg = el('p', 'status');
@@ -12849,8 +13054,9 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   else if (mode === 'admin') viewAdmin(params.get('key') || '');
   else if (params.get('a')) viewActivate(params.get('a'));
   else if (params.get('t')) viewCheckin(params.get('t'));
-  else if (params.get('reset') === '1') { try { localStorage.removeItem('qr_kiosk'); } catch (e) {} viewHome(); }
+  else if (params.get('reset') === '1') { try { localStorage.removeItem('qr_kiosk'); localStorage.removeItem('qr_admin'); } catch (e) {} viewHome(); }
   else if (store('qr_kiosk')) viewDisplay(store('qr_kiosk'));
+  else if (store('qr_admin') && !store('qr_code')) viewAdmin(store('qr_admin'));
   else viewScanner();
 })();
 </script>
