@@ -75,6 +75,19 @@ input.field{font:16px system-ui,sans-serif; width:100%; padding:12px; border-rad
 .hist button{display:flex; justify-content:space-between; gap:12px; font:15px system-ui,sans-serif; text-align:left; padding:11px 14px; border:0; border-bottom:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer}
 .hist button:last-child{border-bottom:0}
 .hist b{font-variant-numeric:tabular-nums}
+.seg button{font-size:13.5px; padding:10px 4px}
+.emps{display:flex; flex-direction:column; gap:10px}
+.emp{border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--card)}
+.emp>button.head{display:flex; justify-content:space-between; align-items:center; gap:10px; width:100%; text-align:left; font:16px system-ui,sans-serif; padding:12px 14px; border:0; background:var(--card); color:var(--ink); cursor:pointer}
+.emp .nm{font-weight:600}
+.emp .sub{font-size:13px; color:var(--muted)}
+.emp .det{padding:2px 14px 14px; display:flex; flex-direction:column; gap:8px}
+.pill{font-size:12px; font-weight:600; padding:3px 9px; border-radius:999px; background:var(--accent-soft); color:var(--accent); white-space:nowrap}
+.pill.off{background:var(--bad-soft); color:var(--bad)}
+.pill.wait{background:var(--warn-soft); color:var(--warn)}
+.form{display:flex; flex-direction:column; gap:8px; border:1px dashed var(--line); border-radius:12px; padding:14px}
+.fhint{font-size:13px; color:var(--muted); margin-top:-4px}
+.linkbox{display:flex; flex-direction:column; gap:8px}
 </style>
 </head>
 <body>
@@ -12757,24 +12770,88 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     var head = card();
     head.appendChild(el('div', 'eyebrow', 'Администратор'));
     var seg = el('div', 'seg');
-    var bRev = el('button', null, 'Выручка');
-    var bPt = el('button', null, 'Касса');
-    [bRev, bPt].forEach(function (b) { b.type = 'button'; seg.appendChild(b); });
+    var tabs = [['rev', 'Выручка'], ['staff', 'Люди'], ['set', 'Настройки'], ['pt', 'Касса']];
+    var btns = {};
+    tabs.forEach(function (t) {
+      var b = el('button', null, t[1]);
+      b.type = 'button';
+      b.onclick = function () { show(t[0]); };
+      btns[t[0]] = b;
+      seg.appendChild(b);
+    });
     head.appendChild(seg);
     var body = el('div');
     body.style.display = 'contents';
     app.appendChild(body);
     function show(which) {
-      bRev.setAttribute('aria-pressed', which === 'rev' ? 'true' : 'false');
-      bPt.setAttribute('aria-pressed', which === 'pt' ? 'true' : 'false');
+      if (!btns[which]) which = 'rev';
+      Object.keys(btns).forEach(function (k) { btns[k].setAttribute('aria-pressed', k === which ? 'true' : 'false'); });
       store('qr_admin_tab', which);
       body.textContent = '';
-      if (which === 'rev') adminRevenue(key, body); else adminPoint(key, body);
+      if (which === 'rev') adminRevenue(key, body);
+      else if (which === 'staff') adminStaff(key, body);
+      else if (which === 'set') adminSettings(key, body);
+      else adminPoint(key, body);
     }
-    bRev.onclick = function () { show('rev'); };
-    bPt.onclick = function () { show('pt'); };
     show(tab || store('qr_admin_tab') || 'rev');
   }
+
+  function errMsg(r) { return r.error === 'bad_key' ? 'Неверный ключ в ссылке.' : r.message; }
+
+  function copyText(text, btn, done) {
+    var label = btn.textContent;
+    function ok() { btn.textContent = 'Скопировано'; setTimeout(function () { btn.textContent = label; }, 1800); if (done) done(); }
+    function fallback() {
+      var t = document.createElement('textarea');
+      t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      try { document.execCommand('copy'); ok(); } catch (e) { btn.textContent = 'Выделите и скопируйте вручную'; }
+      t.remove();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
+    else fallback();
+  }
+
+  // Опасная кнопка: первое нажатие просит подтвердить, второе выполняет.
+  function armed(btn, confirmText, fn) {
+    var label = btn.textContent, t = null;
+    btn.onclick = function () {
+      if (t) { clearTimeout(t); t = null; btn.textContent = label; fn(); return; }
+      btn.textContent = confirmText;
+      t = setTimeout(function () { t = null; btn.textContent = label; }, 4000);
+    };
+  }
+
+  function chipRow(names, get, set) {
+    var box = el('div', 'chips');
+    var bs = names.map(function (n) {
+      var b = el('button', 'chip', n);
+      b.type = 'button';
+      b.onclick = function () { set(n); paint(); };
+      box.appendChild(b);
+      return b;
+    });
+    function paint() { bs.forEach(function (b, i) { b.setAttribute('aria-pressed', names[i] === get() ? 'true' : 'false'); }); }
+    paint();
+    return box;
+  }
+
+  function fieldRow(c, label, input, hint) {
+    c.appendChild(el('div', 'lbl', label));
+    c.appendChild(input);
+    if (hint) c.appendChild(el('div', 'fhint', hint));
+  }
+  function textInput(value, mode, ph) {
+    var i = el('input', 'field');
+    i.type = 'text';
+    i.value = value === undefined || value === null ? '' : String(value);
+    if (mode) i.inputMode = mode;
+    if (ph) i.placeholder = ph;
+    i.setAttribute('autocomplete', 'off');
+    return i;
+  }
+  function numVal(v) { return Number(String(v).replace(',', '.').replace(/\s/g, '')); }
+  function fmtNum(n) { return String(Math.round(n * 100) / 100).replace('.', ','); }
 
   function moneyFmt(n) {
     return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -12937,6 +13014,245 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         });
       };
       refresh(true);
+    }
+  }
+
+  function adminStaff(key, host) {
+    var c = el('div', 'card');
+    host.appendChild(c);
+    c.appendChild(el('h1', null, 'Сотрудники'));
+    var loading = el('p', 'muted', 'Загружаем…');
+    c.appendChild(loading);
+    api({ action: 'staff', key: key }).then(function (r) {
+      loading.remove();
+      if (!r.ok) { c.appendChild(el('p', 'status bad', errMsg(r))); return; }
+      build(r.staff, r.branches);
+    }).catch(function () {
+      loading.textContent = NET_MESSAGE;
+      var retry = button('Повторить', 'ghost');
+      retry.onclick = function () { host.textContent = ''; adminStaff(key, host); };
+      c.appendChild(retry);
+    });
+
+    function build(staff, branches) {
+      var openCode = null;
+      var listBox = el('div', 'emps');
+      var addBtn = button('Добавить сотрудника');
+      var form = el('div', 'form');
+      form.hidden = true;
+      c.appendChild(addBtn);
+      c.appendChild(form);
+      c.appendChild(listBox);
+
+      function pillFor(e) {
+        if (!e.active) return el('span', 'pill off', 'Отключён');
+        if (!e.bound) return el('span', 'pill wait', 'Телефон не привязан');
+        return el('span', 'pill', 'Телефон привязан');
+      }
+
+      function render() {
+        listBox.textContent = '';
+        if (!staff.length) listBox.appendChild(el('p', 'muted', 'Сотрудников пока нет.'));
+        staff.forEach(function (e) {
+          var box = el('div', 'emp');
+          var head = el('button', 'head');
+          head.type = 'button';
+          var left = el('div');
+          left.appendChild(el('div', 'nm', e.name));
+          left.appendChild(el('div', 'sub', fmtNum(e.percent) + '%' + (e.branch ? ' · ' + e.branch : '')));
+          head.appendChild(left);
+          head.appendChild(pillFor(e));
+          head.onclick = function () { openCode = openCode === e.code ? null : e.code; render(); };
+          box.appendChild(head);
+          if (openCode === e.code) box.appendChild(details(e));
+          listBox.appendChild(box);
+        });
+      }
+
+      function apply(r, msgNode, text) {
+        if (!r.ok) { setStatus(msgNode, 'bad', errMsg(r)); return false; }
+        staff = r.staff; branches = r.branches || branches;
+        render();
+        return true;
+      }
+
+      function details(e) {
+        var d = el('div', 'det');
+        var pct = textInput(fmtNum(e.percent), 'decimal');
+        fieldRow(d, 'Процент от выручки, %', pct);
+        var branch = e.branch;
+        if (branches.length > 1) {
+          d.appendChild(el('div', 'lbl', 'Филиал'));
+          d.appendChild(chipRow(branches, function () { return branch; }, function (n) { branch = n; }));
+        }
+        var msg = el('p', 'status');
+        var save = button('Сохранить');
+        save.onclick = function () {
+          var p = numVal(pct.value);
+          if (!isFinite(p) || p < 0 || p > 100 || pct.value.trim() === '') { setStatus(msg, 'bad', 'Процент: число от 0 до 100.'); return; }
+          save.disabled = true;
+          setStatus(msg, '', 'Сохраняем…');
+          var req = { action: 'staff_update', key: key, code: e.code, percent: p };
+          if (branches.length > 1) req.branch = branch;
+          api(req).then(function (r) { save.disabled = false; if (apply(r, msg)) { /* перерисовано */ } })
+            .catch(function () { save.disabled = false; setStatus(msg, 'bad', NET_MESSAGE); });
+        };
+        d.appendChild(save);
+        if (e.link) {
+          var cp = button('Скопировать личную ссылку', 'ghost');
+          cp.onclick = function () { copyText(e.link, cp); };
+          d.appendChild(cp);
+        }
+        function post(extra, okText) {
+          setStatus(msg, '', 'Сохраняем…');
+          var req = { action: 'staff_update', key: key, code: e.code };
+          Object.keys(extra).forEach(function (k) { req[k] = extra[k]; });
+          api(req).then(function (r) { apply(r, msg); }).catch(function () { setStatus(msg, 'bad', NET_MESSAGE); });
+        }
+        if (e.bound) {
+          var rs = button('Сбросить привязку телефона', 'ghost');
+          armed(rs, 'Нажмите ещё раз, чтобы сбросить', function () { post({ resetDevice: true }); });
+          d.appendChild(rs);
+        }
+        var tg = button(e.active ? 'Отключить сотрудника' : 'Включить сотрудника', 'ghost');
+        if (e.active) armed(tg, 'Нажмите ещё раз, чтобы отключить', function () { post({ active: false }); });
+        else tg.onclick = function () { post({ active: true }); };
+        d.appendChild(tg);
+        d.appendChild(msg);
+        return d;
+      }
+
+      // форма добавления
+      var fName = textInput('', null, 'Имя, как в отчётах');
+      fName.setAttribute('autocapitalize', 'words');
+      var fPct = textInput('', 'decimal', 'Например 5');
+      var fBranch = branches[0] || '';
+      var fMsg = el('p', 'status');
+      var fSend = button('Добавить');
+      var fResult = el('div', 'linkbox');
+      fResult.hidden = true;
+      fieldRow(form, 'Имя', fName);
+      fieldRow(form, 'Процент от выручки, %', fPct);
+      if (branches.length > 1) {
+        form.appendChild(el('div', 'lbl', 'Филиал'));
+        form.appendChild(chipRow(branches, function () { return fBranch; }, function (n) { fBranch = n; }));
+      }
+      form.appendChild(fSend);
+      form.appendChild(fMsg);
+      form.appendChild(fResult);
+      addBtn.onclick = function () {
+        form.hidden = !form.hidden;
+        addBtn.textContent = form.hidden ? 'Добавить сотрудника' : 'Закрыть форму';
+        if (!form.hidden) fName.focus();
+      };
+      fSend.onclick = function () {
+        var name = fName.value.trim();
+        var p = numVal(fPct.value);
+        if (!name) { setStatus(fMsg, 'bad', 'Введите имя.'); fName.focus(); return; }
+        if (fPct.value.trim() === '' || !isFinite(p) || p < 0 || p > 100) { setStatus(fMsg, 'bad', 'Процент: число от 0 до 100.'); fPct.focus(); return; }
+        fSend.disabled = true;
+        setStatus(fMsg, '', 'Добавляем…');
+        fResult.hidden = true;
+        api({ action: 'staff_add', key: key, name: name, percent: p, branch: fBranch }).then(function (r) {
+          fSend.disabled = false;
+          if (!r.ok) { setStatus(fMsg, 'bad', errMsg(r)); return; }
+          staff = r.staff; branches = r.branches || branches;
+          render();
+          setStatus(fMsg, 'ok', 'Добавлен: ' + r.added);
+          fName.value = ''; fPct.value = '';
+          fResult.textContent = '';
+          fResult.appendChild(el('p', null, 'Отправьте эту ссылку сотруднику. Он открывает её один раз на своём телефоне, дальше работает камера в приложении «Глобал».'));
+          var li = textInput(r.link);
+          li.readOnly = true;
+          li.onfocus = function () { li.select(); };
+          var cp = button('Скопировать ссылку');
+          cp.onclick = function () { copyText(r.link, cp); };
+          fResult.appendChild(li);
+          fResult.appendChild(cp);
+          fResult.hidden = false;
+        }).catch(function () { fSend.disabled = false; setStatus(fMsg, 'bad', NET_MESSAGE); });
+      };
+      render();
+    }
+  }
+
+  function adminSettings(key, host) {
+    var c = el('div', 'card');
+    host.appendChild(c);
+    c.appendChild(el('h1', null, 'Настройки'));
+    var loading = el('p', 'muted', 'Загружаем…');
+    c.appendChild(loading);
+    api({ action: 'settings', key: key }).then(function (r) {
+      loading.remove();
+      if (!r.ok) { c.appendChild(el('p', 'status bad', errMsg(r))); return; }
+      build(r.settings, r.branches);
+    }).catch(function () {
+      loading.textContent = NET_MESSAGE;
+      var retry = button('Повторить', 'ghost');
+      retry.onclick = function () { host.textContent = ''; adminSettings(key, host); };
+      c.appendChild(retry);
+    });
+
+    function build(st, branches) {
+      var start = el('input', 'field');
+      start.type = 'time';
+      start.value = st.start;
+      var grace = textInput(st.grace, 'numeric');
+      var rate = textInput(fmtNum(st.rate), 'decimal');
+      var radius = textInput(st.radius, 'numeric');
+      var maxAcc = textInput(st.maxAcc, 'numeric');
+      fieldRow(c, 'Начало смены', start, 'После этого времени приход считается опозданием.');
+      fieldRow(c, 'Льготные минуты', grace, 'Сколько минут опоздания не считается.');
+      fieldRow(c, 'Вычет за минуту опоздания, тг', rate);
+      fieldRow(c, 'Радиус отметки, м', radius, 'Дальше от кассы отметка не принимается.');
+      fieldRow(c, 'Допустимая неточность GPS, м', maxAcc, 'Если телефон определил место хуже, отметка не принимается.');
+      var msg = el('p', 'status');
+      var save = button('Сохранить');
+      c.appendChild(save);
+      c.appendChild(msg);
+      save.onclick = function () {
+        if (!start.value) { setStatus(msg, 'bad', 'Укажите время начала смены.'); return; }
+        save.disabled = true;
+        setStatus(msg, '', 'Сохраняем…');
+        api({ action: 'settings_save', key: key, start: start.value, grace: numVal(grace.value), rate: numVal(rate.value),
+              radius: numVal(radius.value), maxAcc: numVal(maxAcc.value) }).then(function (r) {
+          save.disabled = false;
+          if (!r.ok) { setStatus(msg, 'bad', errMsg(r)); return; }
+          setStatus(msg, 'ok', 'Сохранено. Новые правила действуют сразу.');
+        }).catch(function () { save.disabled = false; setStatus(msg, 'bad', NET_MESSAGE); });
+      };
+
+      // филиалы
+      var bc = el('div', 'card');
+      host.appendChild(bc);
+      bc.appendChild(el('h1', null, 'Филиалы'));
+      var chips = el('div', 'chips');
+      bc.appendChild(chips);
+      function paintBranches() {
+        chips.textContent = '';
+        branches.forEach(function (b) { var x = el('span', 'pill', b); chips.appendChild(x); });
+        if (!branches.length) chips.appendChild(el('p', 'muted', 'Филиалов пока нет.'));
+      }
+      paintBranches();
+      var bn = textInput('', null, 'Название нового филиала');
+      var bmsg = el('p', 'status');
+      var badd = button('Добавить филиал');
+      bc.appendChild(bn);
+      bc.appendChild(badd);
+      bc.appendChild(bmsg);
+      badd.onclick = function () {
+        var name = bn.value.trim();
+        if (!name) { setStatus(bmsg, 'bad', 'Введите название.'); return; }
+        badd.disabled = true;
+        setStatus(bmsg, '', 'Добавляем…');
+        api({ action: 'branch_add', key: key, name: name }).then(function (r) {
+          badd.disabled = false;
+          if (!r.ok) { setStatus(bmsg, 'bad', errMsg(r)); return; }
+          branches = r.branches; bn.value = '';
+          paintBranches();
+          setStatus(bmsg, 'ok', 'Филиал добавлен: ' + name);
+        }).catch(function () { badd.disabled = false; setStatus(bmsg, 'bad', NET_MESSAGE); });
+      };
     }
   }
 
